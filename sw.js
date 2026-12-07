@@ -1,4 +1,4 @@
-﻿const CACHE = "expense-tracker-focus-v1";
+﻿const CACHE = "expense-tracker-focus-v9";
 const ASSETS = [
   "./",
   "./index.html",

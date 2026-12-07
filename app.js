@@ -690,12 +690,21 @@ function collectPlanForm() {
       city = { name: hit.name, region: hit.region, pop: hit.pop, lat: hit.lat, lon: hit.lon, source: "local" };
       saveCity();
       updateCityMeta();
+      refreshLinked();
     } else if (city.name !== cityName) {
       city = { name: cityName, region: "", pop: null, lat: null, lon: null, source: "manual" };
       saveCity();
       updateCityMeta();
+      refreshLinked();
     }
   }
+}
+
+function refreshLinked() {
+  try { renderBasketCity(); } catch (e) { /* basket not ready */ }
+  try { renderBasket(); } catch (e) { /* basket not ready */ }
+  try { syncBenchWithCity(); renderBenchCities(); } catch (e) { /* bench not ready */ }
+  try { renderBench(); } catch (e) { /* bench not ready */ }
 }
 
 function updateCityMeta() {
@@ -846,6 +855,7 @@ function initPlan() {
     cityInput.value = city.name;
     updateCityMeta();
     hideSuggest();
+    if (typeof refreshLinked === "function") refreshLinked();
   }
 
   cityInput.addEventListener("input", async () => {
@@ -1365,7 +1375,7 @@ const BUDGET_PROFILES = {
 
 const CITY_COLORS = ["#4f6df5", "#10b981", "#f59e0b", "#ec4899"];
 
-let benchState = { budget: "std", cities: ["Москва", "Казань"], mine: true, cat: "all" };
+let benchState = { budget: "std", cities: [], mine: true, cat: "all" };
 
 function benchCityList() {
   return benchState.cities
@@ -1448,8 +1458,11 @@ function renderBench() {
   const p = BUDGET_PROFILES[benchState.budget];
   const cities = benchCityList();
 
-  $("#benchScopeNote").textContent =
-    "Типовой бюджет одного взрослого — " + fmt(p.total) + " в месяц в среднем по стране, умножается на коэффициент цен города. Структура — типовые доли расходов (Росстат): эконом — выше доля еды, премиум — кафе, развлечения и одежда.";
+  const scopeNote = $("#benchScopeNote");
+  if (scopeNote) {
+    scopeNote.textContent =
+      "Типовой бюджет одного взрослого — " + fmt(p.total) + " в месяц в среднем по стране, умножается на коэффициент цен выбранного города. Сравниваем с вашим городом из списка ниже и (по желанию) с вашими записанными тратами.";
+  }
 
   document.querySelectorAll("#benchScope .chip").forEach(ch =>
     ch.classList.toggle("is-active", ch.dataset.scope === benchState.budget));
@@ -1632,6 +1645,15 @@ function initBenchCityPicker() {
   input.addEventListener("blur", () => setTimeout(() => { box.hidden = true; }, 150));
 }
 
+function syncBenchWithCity() {
+  if (!city || !city.name) return;
+  if (!benchState.cities.includes(city.name)) {
+    benchState.cities.unshift(city.name);
+    if (benchState.cities.length > 4) benchState.cities.length = 4;
+    renderBenchCities();
+  }
+}
+
 function initBench() {
   document.querySelectorAll("#benchScope .chip").forEach(chip => {
     chip.addEventListener("click", () => {
@@ -1647,6 +1669,8 @@ function initBench() {
   });
 
   initBenchCityPicker();
+
+  syncBenchWithCity();
   renderBenchCities();
 
   const catChips = [{ id: "all", name: "Все" }].concat(activeCats());
@@ -1764,6 +1788,25 @@ function renderBasket() {
     ? "Оценка цен: " + city.name
     : "Оценка цен: средняя по РФ (город не выбран)";
 
+  const r = buildPlan();
+  let planLink = "";
+  if (r && r.plan && r.plan.food > 0) {
+    const food = r.plan.food;
+    const share = Math.round(totalSum / food * 100);
+    const over = totalSum > food;
+    planLink = `
+      <div class="basket-plan-link${over ? " is-over" : ""}">
+        <div class="basket-plan-link__top">
+          <span>🧮 Корзина против плана на еду</span>
+          <b>${over ? "+" : ""}${fmt(Math.round(totalSum) - food)}</b>
+        </div>
+        <p class="city-meta" style="margin:4px 0 0">Корзина «${tier.label.toLowerCase()}» — ${fmt(Math.round(totalSum))}/мес, план держит на продукты ${fmt(food)}. Корзина занимает ${share}% продуктового лимита; свободных трат в бюджете — ${fmt(Math.round(r.flexible))}/мес.</p>
+      </div>
+    `;
+  } else {
+    planLink = `<p class="city-meta" style="margin:8px 0 0">Задайте доход на вкладке «План» — свяжем корзину с бюджетом: покажем, какую долю продуктового лимита занимает этот набор.</p>`;
+  }
+
   body.innerHTML = `
     <p class="city-meta">${where} · множитель ×${cityMult.toFixed(2)}</p>
     ${rows}
@@ -1771,8 +1814,48 @@ function renderBasket() {
       <span class="basket-row__name">Итого на месяц</span>
       <span class="basket-row__sum">${fmt(Math.round(totalSum))}</span>
     </div>
+    ${planLink}
   `;
   renderMenu();
+  renderShop();
+}
+
+function basketCityOptions() {
+  const names = CITIES.map(c => c.name);
+  if (city.name && city.source === "manual" && !names.includes(city.name)) names.unshift(city.name);
+  return names;
+}
+
+function renderBasketCity() {
+  const sel = $("#basketCity");
+  sel.innerHTML = `<option value="">Средняя по РФ</option>` + basketCityOptions()
+    .map(n => `<option value="${escapeHtml(n)}"${n === city.name ? " selected" : ""}>${escapeHtml(n)}</option>`)
+    .join("");
+  const meta = $("#basketCityMeta");
+  if (!city.name) {
+    meta.textContent = "Цены — средние по России. Выберите город для точной оценки.";
+  } else if (city.pop) {
+    meta.textContent = (city.region ? city.name + " · " + city.region : city.name)
+      + " · цены ×" + cityPriceMult().toFixed(2);
+  } else {
+    meta.textContent = city.name + " · города нет в базе — цены средние по РФ";
+  }
+}
+
+function applyBasketCity(hit) {
+  city = {
+    name: hit.name,
+    region: hit.region || "",
+    pop: hit.pop !== undefined ? hit.pop : null,
+    lat: hit.lat !== undefined ? hit.lat : null,
+    lon: hit.lon !== undefined ? hit.lon : null,
+    source: hit.source || "local",
+  };
+  saveCity();
+  updateCityMeta();
+  renderBasketCity();
+  renderBasket();
+  syncBenchWithCity();
 }
 
 function initBasket() {
@@ -1782,6 +1865,42 @@ function initBasket() {
       renderBasket();
     });
   });
+
+  $("#basketCity").addEventListener("change", () => {
+    const name = $("#basketCity").value;
+    if (!name) {
+      city = { name: "", region: "", pop: null, lat: null, lon: null, source: "" };
+      saveCity();
+      updateCityMeta();
+      renderBasketCity();
+      renderBasket();
+      syncBenchWithCity();
+      return;
+    }
+    const hit = findCity(name);
+    if (!hit) return;
+    applyBasketCity(hit);
+    toast("Цены: " + hit.name);
+  });
+
+  $("#basketGeoBtn").addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      toast("Геолокация недоступна");
+      return;
+    }
+    toast("Определяю город…");
+    navigator.geolocation.getCurrentPosition(pos => {
+      const near = nearestCity(pos.coords.latitude, pos.coords.longitude);
+      if (near) {
+        applyBasketCity({ ...near, source: "gps" });
+        toast("Город: " + near.name);
+      } else {
+        toast("Поблизости нет города из базы");
+      }
+    }, () => toast("Доступ к геолокации отклонён"), { enableHighAccuracy: false, timeout: 10000 });
+  });
+
+  renderBasketCity();
   renderBasket();
 }
 
@@ -1791,14 +1910,17 @@ const WEEK_MENU = {
   econ: {
     note: "Эконом: сытно и просто, всё из базовой корзины, готовка 20–40 минут.",
     dishes: ["Борщ на курином бульоне", "Плов с курицей", "Макароны по-флотски", "Картофельное рагу с капустой", "Куриный суп с лапшой", "Гречка с луком и морковью", "Омлет с овощами и хлеб"],
+    staples: ["крупы", "картофель", "капуста, морковь, лук", "курица", "яйца", "хлеб"],
   },
   std: {
     note: "Стандарт: разнообразнее белок и овощи, готовка 30–50 минут.",
     dishes: ["Суп-лапша с курицей", "Тушёная говядина с рисом", "Котлеты с картофельным пюре", "Рыба, запечённая с овощами", "Паста с фаршем и томатами", "Плов с говядиной", "Овощное рагу с куриным филе"],
+    staples: ["крупы", "картофель", "овощи свежие", "курица", "мясо (говядина", "рыба (горбуша", "яйца"],
   },
   prem: {
     note: "Премиум: рыба, мясо и крупы получше, без ресторанной суеты.",
     dishes: ["Стейк из лосося с булгуром", "Ризотто с грибами и пармезаном", "Стейк из говядины с овощами", "Креветки в сливочном соусе с пастой", "Куриные грудки с киноа", "Котлеты из сёмги с рисом", "Том-ям с морепродуктами"],
+    staples: ["крупы (булгур", "овощи (свежие", "курица (филе", "мясо (мраморная", "рыба (лосось", "морепродукты", "яйца (фермерские"],
   },
 };
 
@@ -1806,37 +1928,102 @@ function renderMenu() {
   const m = WEEK_MENU[basketTier] || WEEK_MENU.econ;
   const icons = ["🍲", "🥘", "🍝", "🥗", "🍜", "🍛", "🍳"];
   const days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  const cityMult = cityPriceMult();
+  const tier = BASKET_TIERS[basketTier];
+  const basketSum = Math.round(tier.items.reduce((s, [, , base]) => s + base * tier.mult * cityMult, 0));
+  const perDay = Math.round(basketSum / 30);
+  const where = city && city.name ? "для " + city.name : "по средней цене РФ";
   $("#menuBody").innerHTML = `
-    <p class="city-meta" style="margin-bottom:6px">${m.note}</p>
+    <p class="city-meta" style="margin-bottom:6px">${m.note} Набор ${where}: около ${fmt(perDay)} в день на продукты из корзины «${tier.label.toLowerCase()}».</p>
     ${m.dishes.map((d, i) => `
       <div class="menu-row">
         <span class="menu-row__day">${days[i]}</span>
         <span class="menu-row__dish">${icons[i]} ${d}</span>
       </div>
     `).join("")}
+    <p class="city-meta" style="margin:8px 0 0">Блюда собраны из корзины: ${m.staples.slice(0, 5).join(", ")}.</p>
   `;
 }
 
 /* ---------- как ходить в магазин ---------- */
 
-const SHOP_TIPS = [
-  { icon: "📝", t: "Список — закон", d: "Покупайте только то, что написано заранее. Внеплановые позиции в среднем добавляют к чеку 20–30%: это и есть цена отсутствия списка." },
-  { icon: "🍔", t: "Не ходите голодным", d: "Голодный мозг покупает калории и «мелочи» — корзина растёт в среднем на 15%. Даже перекус перед входом экономит реальные деньги." },
-  { icon: "⚖️", t: "Считайте цену за кг и за литр", d: "Глаз цепляется за цену упаковки, а «выгодная» маленькая упаковка может быть дороже до 40% в пересчёте на килограмм. На полке ищите мелкую строчку «цена за кг»." },
-  { icon: "🏷️", t: "Скидка — не причина покупать", d: "Вопрос всегда один: «купил бы это без скидки?» Если нет — вы не экономите, а тратите. Настоящая цена товара — та, за которую вы готовы взять его прямо сейчас." },
-  { icon: "🧊", t: "Заморозка — друг бюджета", d: "Мясо, рыба, овощи и хлеб из морозилки дешевле и не портятся: меньше выброшенной еды — прямой выигрыш без урезания качества." },
-];
+function shopContextTips() {
+  const tips = [];
+  const tier = BASKET_TIERS[basketTier];
+  const cityMult = cityPriceMult();
+  const r = buildPlan();
+  const basketSum = Math.round(tier.items.reduce((s, [, , base]) => s + base * tier.mult * cityMult, 0));
 
-function initShop() {
-  $("#shopBody").innerHTML = SHOP_TIPS.map(s => `
+  if (city && city.name && city.pop) {
+    tips.push({
+      icon: "📍",
+      t: "Цены вашего города: " + city.name,
+      d: "Корзина «" + tier.label.toLowerCase() + "» здесь стоит " + fmt(basketSum) + "/мес (множитель ×" + cityMult.toFixed(2) + "). Ходите с фиксированной суммой наличных или отдельной картой — предел удерживает траты лучше списка.",
+    });
+  } else if (city && city.name) {
+    tips.push({
+      icon: "📍",
+      t: "Город без оценки цен: " + city.name,
+      d: "Точного коэффициента нет — считаем по средней по РФ. Корзина «" + tier.label.toLowerCase() + "» — ориентир " + fmt(basketSum) + "/мес.",
+    });
+  } else {
+    tips.push({
+      icon: "📍",
+      t: "Город не выбран",
+      d: "Корзина сейчас по средней цене РФ. Выберите город в списке над корзиной — цены и советы пересчитаются под него.",
+    });
+  }
+
+  if (r && r.flexible > 0) {
+    const day = Math.round(r.flexible / 30);
+    tips.push({
+      icon: "💳",
+      t: "Ваш дневной лимит: " + fmt(day),
+      plan: true,
+      d: "План даёт " + fmt(Math.round(r.flexible)) + " свободных в месяц — это " + fmt(day) + " в день на еду, транспорт и кофе. Держите предел продуктового чека около " + fmt(Math.max(300, Math.round(day * 0.35))) + " за выход в магазин.",
+    });
+  } else if (r) {
+    tips.push({
+      icon: "💳",
+      t: "План не сходится",
+      plan: true,
+      d: "Свободных денег нет — каждый поход в магазин сейчас уходит в фикс или долги. Вернитесь на «План» и разгрузите обязательные платежи, иначе корзина не поможет.",
+    });
+  }
+
+  tips.push({ icon: "📝", t: "Список — закон", d: "Покупайте только то, что написано заранее. Внеплановые позиции в среднем добавляют к чеку 20–30%: это и есть цена отсутствия списка." });
+  tips.push({ icon: "🍔", t: "Не ходите голодным", d: "Голодный мозг покупает калории и «мелочи» — чек растёт в среднем на 15%. Даже перекус перед входом экономит реальные деньги." });
+  tips.push({ icon: "⚖️", t: "Считайте цену за кг и за литр", d: "Глаз цепляется за цену упаковки: «выгодная» маленькая упаковка бывает дороже до 40% на килограмм. Ищите на ценнике мелкую строку «цена за кг»." });
+  tips.push({ icon: "🏷️", t: "Скидка — не причина покупать", d: "Вопрос один: «купил бы это без скидки?» Если нет — вы не экономите, а тратите. Настоящая цена товара — та, за которую берёте его прямо сейчас." });
+  tips.push({ icon: "🧊", t: "Заморозка — друг бюджета", d: "Мясо, рыба, овощи и хлеб из морозилки дешевле и не портятся: меньше выброшенной еды — прямой выигрыш без урезания качества." });
+
+  if (r && r.savings > 0) {
+    tips.push({
+      icon: "🏦",
+      t: "Сэкономленное — сразу в подушку",
+      plan: true,
+      d: "Чек ниже плана — переводите разницу в накопления в тот же день: при ставке " + fmt(Math.round(r.savings)) + "/мес подушка на " + cushionMonths() + " мес. соберётся заметно раньше.",
+    });
+  }
+
+  return tips;
+}
+
+function renderShop() {
+  $("#shopBody").innerHTML = shopContextTips().map(s => `
     <div class="advice-item">
       <div class="advice-item__icon">${s.icon}</div>
       <div class="advice-item__body">
         <div class="advice-item__title">${s.t}</div>
+        ${s.plan ? '<span class="shop-tip-plan">по плану</span>' : ""}
         <div class="advice-item__text">${s.d}</div>
       </div>
     </div>
   `).join("");
+}
+
+function initShop() {
+  renderShop();
 }
 
 /* ---------- уловки: аккордеон ---------- */
@@ -1908,19 +2095,29 @@ function initEvents() {
 
 /* ---------- старт ---------- */
 
-initTheme();
-load();
-loadPlan();
-loadCity();
-initEvents();
-initPlan();
-initBench();
-initBasket();
-initShop();
-initTricks();
-renderCatEdit();
-render();
-renderPlan();
+function safeStart(name, fn) {
+  try {
+    fn();
+  } catch (e) {
+    try {
+      console.error("init failed: " + name, e);
+    } catch (e2) { /* ignore */ }
+  }
+}
+
+safeStart("theme", initTheme);
+safeStart("load", load);
+safeStart("loadPlan", loadPlan);
+safeStart("loadCity", loadCity);
+safeStart("events", initEvents);
+safeStart("plan", initPlan);
+safeStart("bench", initBench);
+safeStart("basket", initBasket);
+safeStart("shop", initShop);
+safeStart("tricks", initTricks);
+safeStart("catEdit", renderCatEdit);
+safeStart("render", render);
+safeStart("renderPlan", renderPlan);
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
