@@ -66,6 +66,25 @@ body {
   padding: calc(env(safe-area-inset-top, 0px) + 18px) 20px 14px;
 }
 
+.brand {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: 8px;
+  border-radius: 50%;
+  transition: transform 0.15s ease;
+}
+
+.brand:hover {
+  transform: scale(1.08);
+}
+
+.brand:active {
+  transform: scale(0.94);
+}
+
 .topbar__label {
   font-size: 0.82rem;
   color: var(--text-2);
