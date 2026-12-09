@@ -129,9 +129,7 @@ function summarize(list) {
 
 function initTheme() {
   let theme = localStorage.getItem(THEME_KEY);
-  if (!theme) {
-    theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
+  if (!theme) theme = "dark";
   document.documentElement.dataset.theme = theme;
 }
 
